@@ -1,174 +1,128 @@
-# OrderPipelineHomeTask
-Order Pipeline
+# Order Pipeline
 
-# Take-Home Exercise: The Order Pipeline
+Food-delivery order pipeline: ingestion, a fulfillment engine against a flaky simulated downstream
+system (restaurant + courier), and a live Kanban dashboard with manual step-through and automatic
+load generation. Python, FastAPI, SQLAlchemy (async), Alembic, PostgreSQL, pytest, uv. Three
+containers, one `docker compose up`.
 
-Thanks for taking the time to do this. We've designed it to be interesting rather than tedious, and to reflect the kind of problems we actually work on.
-
-## How This Works
-
-* **Build it offline**, on your own machine, over the time box we agreed on.
-* **Use whatever tools you want** — including AI coding assistants. We use them too. We're not testing whether you can write code from memory; we're interested in the decisions you make, the system you design, and how you reason about it.
-* **You'll present it live.** In the session you'll give us a short walkthrough, demo it running, and we'll dig into how it works and why you built it the way you did. Be ready to defend your choices and talk about what you'd do differently.
-
-There is no single "right" answer. We're far more interested in your judgment and how you think than in whether you ticked a particular box.
-
----
-
-## The Scenario
-
-You're building the **order pipeline** for a food-delivery platform — the system that takes a customer's order from the moment they hit **"Place Order"** all the way through to **"Delivered."**
-
-In the real world this platform is busy and messy:
-
-* **Orders arrive in bursts.** It's quiet all afternoon, then the dinner rush hits and you're suddenly taking a flood of orders in a few minutes. Tomorrow there's a promotion and it's even worse.
-* **Every order moves through a lifecycle.** Roughly:
-
-  `placed → confirmed → being prepared → ready → out for delivery → delivered`
-
-  Orders can also be cancelled or fail along the way. For any given order, these stages obviously have to happen in the right order — an order can't go "out for delivery" before it's been "prepared."
-* **Fulfilling an order means talking to flaky downstream systems.** To actually move an order forward, your pipeline has to hand it off to restaurant and courier systems that are slow, sometimes rate-limited, and sometimes just fall over mid-request. These failures are a normal part of life, not an exceptional case.
-* **Mistakes cost real money and trust.** If the platform loses an order, a customer is left hungry and angry. If it accidentally processes the same order twice, you might dispatch two couriers or charge someone twice. Neither is acceptable.
-* **People need to see what's going on.** The operations and business teams want a live view of the pipeline — how many orders are flowing, how the platform is performing right now, and where things are getting stuck or failing.
-
-Your job is to build a **working system** that models this pipeline and behaves sensibly under these real-world conditions.
-
----
-
-## What to Build
-
-A full-stack, working system that includes:
-
-### 1. High-Volume Order Ingestion
-
-A way for orders to enter the system at high volume.
-
-### 2. Order Processing Pipeline
-
-The pipeline itself — moving orders through their lifecycle and handing them off to the (flaky) downstream restaurant/courier systems to be fulfilled.
-
-You will need to **simulate those downstream systems**; make them realistically slow and unreliable. They should fail and recover at random.
-
-### 3. Live Business Dashboard
-
-A web UI that shows what's happening in the pipeline as it happens — the kind of view an operations or business team would actually want during a dinner rush.
-
-The dashboard should:
-
-* Update automatically.
-* Not require the user to refresh the page.
-* Show useful real-time pipeline and business metrics.
-
-### 4. System Observability
-
-A way for you and us to observe the health of the system while it runs.
-
-The system must run entirely on a **single machine**.
-
-We'll run:
+## Run it
 
 ```bash
-docker-compose up
+git clone <this repo>
+cd OrderPipelineHomeTask
+docker compose up --build
+```
+Open **http://localhost:8000/**. The dashboard starts fully paused and empty. Click **🍕 Place order**
+then **Next →** on its card to step it manually, or **▶ Start** to let it run automatically.
+
+| service                | port | purpose                                                    |
+|-------------------------|------|-------------------------------------------------------------|
+| `app`                  | 8000 | dashboard, ingestion API, pipeline workers, load generator |
+| `downstream-simulator` | 8002 | simulated flaky restaurant + courier system                |
+| `postgres`             | 5432 | orders + full transition history                           |
+
+### Host-side tooling
+
+`docker compose up` needs no `.env` - `docker-compose.yml` sets every container's env directly. For
+running Alembic or the app locally against the dockerized services:
+```bash
+cp .env.example .env
+docker compose up -d postgres downstream-simulator
+uv sync
+uv run alembic upgrade head
+uv run uvicorn orderpipeline.app.main:app --reload --port 8000
 ```
 
-or your equivalent. Clearly document the exact commands required to start the system.
+## Drive load
 
-### 5. Load Generator / Simulator
+**Manual**: 🍕 Place order → **Next →** on its card (`POST /api/orders/{id}/advance`, a real
+downstream call) → **✕** cancels it immediately.
 
-Include a load generator/simulator that can create realistic order traffic.
+**Automatic**:
+```bash
+curl -X POST localhost:8000/api/control/start                                                            # steady 2/s
+curl -X POST localhost:8000/api/control/pause                                                             # stop everything
+curl -X POST localhost:8000/api/control/rate -H "Content-Type: application/json" -d '{"orders_per_second": 15}'
+curl -X POST localhost:8000/api/control/rush -H "Content-Type: application/json" -d '{"rate": 20, "duration_seconds": 60}'
+curl -X POST localhost:8000/api/control/rush/stop
+curl localhost:8000/api/control/status
+```
+PowerShell: use `curl.exe`. A rush works from a standing start and keeps draining its backlog even
+after its own timer ends.
 
-It should allow us to:
+## Trigger failures
 
-* Increase the order rate.
-* Decrease the order rate.
-* Simulate a dinner rush on demand.
-* Generate realistic bursts of traffic.
+- **Dashboard**: 🍳/🛵 toggle buttons force one system into/out of an outage on demand.
+- **Kill a container**: `docker compose stop downstream-simulator` / `start` to bring it back.
+- **Crash recovery**:
+  ```bash
+  docker compose kill -s SIGKILL app
+  docker compose up -d app   # logs: "recovered N in-flight order(s) from postgres"
+  ```
+- Every downstream call also carries randomized latency/failure on its own - retries happen during
+  normal operation without touching anything.
 
-You're free to choose your languages, frameworks, datastores, and infrastructure. Pick tools you can defend.
+Check nothing was lost or double-processed:
+```sql
+SELECT order_id, to_status, COUNT(*) FROM order_events GROUP BY order_id, to_status HAVING COUNT(*) > 1; -- empty
+SELECT status, COUNT(*) FROM orders GROUP BY status;
+```
+`docker compose exec postgres psql -U order_app -d order_pipeline -c "<query>"`
 
----
+## Observe
 
-## Things to Keep in Mind
+- Dashboard (`/`) - Kanban board, throughput, downstream health, CPU/memory, recent activity, all live over one websocket.
+- `GET /api/system/health` - db, queue depth, downstream latency, resource usage as JSON.
+- `GET /health` - liveness probe (db only; ignores the simulator on purpose).
+- `docker compose logs -f app` - every retry/failure/recovery, with order id.
 
-We're deliberately not going to tell you how to architect this.
+## Test it
 
-But the scenario above has real consequences, and a good solution takes them seriously.
+```bash
+docker compose up -d postgres
+uv sync
+uv run pytest
+```
+or fully containerized: `docker compose -f docker-compose.yml -f docker-compose-tests.yaml run --build --rm tests`
 
-You don't have to come up with a perfect solution. We're interested in:
+## Architecture
 
-* Which consequences you noticed.
-* How you reasoned about them.
-* The trade-offs you chose.
-* How your system behaves under failure.
+```
+load generator --> app <--> in-memory queue <--> N worker coroutines --> downstream-simulator
+  (bg task)          |                                                   (flaky, manual outages)
+                   postgres (orders, order_events - source of truth)
+```
+```
+orderpipeline/
+  common/                 db.py, models.py, state_machine.py, transitions.py, errors.py, response.py
+  app/
+    config.py             Settings (pydantic-settings) + get_settings()
+    domain/                pipeline.py (advance_order), orders_service.py, state.py, schemas.py
+    infrastructure/        downstream_client.py, load_generator.py, dashboard.py, broadcaster.py, worker_pool.py
+    api/                   bootstrap.py (create_app), schemas.py, routers/, static/
+  downstream_simulator/   main.py, chaos.py, config.py
+```
+Dependency direction: `domain` imports nothing from `api`/`infrastructure`; `infrastructure` may
+import `domain`; `bootstrap.py` is the only place all three meet.
 
----
+Order lifecycle: `placed → confirmed → preparing → ready → out_for_delivery → delivered`, with
+`cancelled` (customer/operator stop) and `failed` (pipeline exhausted retries) as terminal exits.
 
-## What You'll Demo in the Session
+## Key decisions
 
-Please come ready to do these live. They should be quick to trigger if your system is built for them.
+- **In-memory queue, not Redis.** Postgres is the source of truth; a crash just re-queries
+  non-terminal orders on restart. Simpler for one process - doesn't scale past it.
+- **Idempotency at two layers.** DB transitions apply only if the order is still at the expected
+  status; the downstream simulator also caches results per `(order_id, action)`, so a retried call
+  never repeats its side effect.
+- **Bounded retries** (8 attempts, exponential backoff), tuned to outlast the simulator's outage
+  windows - an order can still terminally fail if an outage runs long, by design.
+- **Outages are manual-only** (`POST /admin/{system}/toggle`) - a background timer made demos
+  unreproducible. Per-request latency/failure chance stays automatic.
+- **One `SuccessResponse` model** for every `/api/*` response, success or error - one shape, one
+  assert per test.
+- **One `Settings` per service** (`pydantic-settings`, cached via `get_settings()`) instead of
+  scattered `os.environ.get()` calls - a missing var fails fast with a typed error.
 
-### 1. Show the Pipeline Running
-
-Send some orders through and let us watch them move through their lifecycle on the dashboard in real time.
-
-### 2. Cause a Dinner Rush
-
-Crank the load up sharply and show us how the system behaves under a heavy, spiky burst.
-
-### 3. Break Something on Purpose
-
-Kill or degrade part of your system while it's busy, and show us what happens to the orders that were in flight.
-
-We'll be looking for:
-
-* Did any order get lost?
-* Did any order get processed twice?
-* Did things recover when the failure cleared?
-
-### 4. Show System Health
-
-Show us the health of the system while all of the above is happening.
-
----
-
-## What We're Evaluating
-
-### Architecture & Judgment
-
-Is the shape of the system appropriate to the problem, and can you justify it?
-
-### Correctness Under Failure
-
-Does it behave well when things go wrong, not just on the happy path?
-
-### Trade-offs
-
-Do you understand the costs of your choices and the alternatives you rejected?
-
-### Communication
-
-Can you explain your system clearly and defend it under questioning?
-
-### Creativity
-
-What did you choose to build, and what nice touches did you add?
-
----
-
-## Deliverables
-
-* **The code**, in a repository we can clone or a ZIP file.
-* **A short README** explaining:
-
-  * How to run the system.
-  * How to drive load.
-  * How to trigger failures.
-  * A brief overview of the architecture.
-  * The main decisions and trade-offs you made.
-* Please provide the repository/code **one or two days before the assessment**.
-
----
-
-We're looking forward to seeing what you come up with — including the parts of the problem we didn't think to mention.
-
-**Have fun with it!**
+**Given more time:** a dead-letter path for exhausted retries; Grafana on top of existing metrics;
+Redis Streams/Kafka if this needed to run on more than one machine.

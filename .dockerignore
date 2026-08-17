@@ -1,0 +1,12 @@
+# ignore everything, then allow-list what's actually needed
+*
+
+!/orderpipeline
+!/migrations
+!/tests
+!/pyproject.toml
+!/uv.lock
+!/alembic.ini
+!/entrypoint.sh
+!/tests.sh
+!/README.md

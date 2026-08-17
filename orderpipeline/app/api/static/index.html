@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Order Pipeline — Live Ops</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>Order Pipeline <span class="dim">— Live Ops</span></h1>
+    <div class="conn"><span id="connDot" class="dot"></span><span id="connLabel">connecting…</span></div>
+  </header>
+
+  <main>
+    <section class="controls-row">
+      <button id="placeOrderBtn" class="primary big">🍕 Place order</button>
+
+      <div class="control-group">
+        <span class="dim">automatic</span>
+        <button id="autoStartBtn">▶ Start (2/s)</button>
+        <button id="autoStopBtn">⏸ Pause</button>
+        <button data-rate="-10">−10/s</button>
+        <button data-rate="-2">−2/s</button>
+        <button data-rate="2">+2/s</button>
+        <button data-rate="10">+10/s</button>
+        <span id="rateEffective" class="readout">0.0/s</span>
+        <span id="rushStatus" class="readout dim">not running</span>
+      </div>
+    </section>
+
+    <section class="tiles" id="tiles">
+      <div class="tile"><div class="tile-label">Ingested / sec</div><div class="tile-value" id="tileIngested">0.0</div></div>
+      <div class="tile"><div class="tile-label">Delivered / sec</div><div class="tile-value" id="tileDelivered">0.0</div></div>
+      <div class="tile"><div class="tile-label">In flight</div><div class="tile-value" id="tileInFlight">0</div></div>
+      <div class="tile"><div class="tile-label">Success rate</div><div class="tile-value" id="tileSuccess">—</div></div>
+      <div class="tile warn"><div class="tile-label">Failed</div><div class="tile-value" id="tileFailed">0</div></div>
+      <div class="tile"><div class="tile-label">Cancelled</div><div class="tile-value" id="tileCancelled">0</div></div>
+    </section>
+
+    <section class="panel board-panel">
+      <h2>Pipeline <span class="dim">— click Next to step an order yourself</span></h2>
+      <div id="board" class="board"></div>
+    </section>
+
+    <section class="grid">
+      <div class="panel">
+        <h2>Throughput <span class="dim">(orders/sec, last 60s)</span></h2>
+        <canvas id="sparkline" width="600" height="160"></canvas>
+        <div class="legend">
+          <span><i class="swatch" style="background:var(--c-ingested)"></i>ingested</span>
+          <span><i class="swatch" style="background:var(--c-delivered)"></i>delivered</span>
+          <span><i class="swatch" style="background:var(--c-failed)"></i>failed</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>System health</h2>
+        <div id="health" class="health-grid"></div>
+        <div class="control-row buttons" style="margin-top:12px">
+          <button data-chaos="restaurant">🍳 Toggle restaurant</button>
+          <button data-chaos="courier">🛵 Toggle courier</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>System resources <span class="dim">(this process)</span></h2>
+        <div id="resources" class="health-grid"></div>
+      </div>
+    </section>
+
+    <section class="panel feed-panel">
+      <h2>Recent activity</h2>
+      <div id="feed" class="feed"></div>
+    </section>
+  </main>
+
+  <div id="orderModal" class="modal-overlay hidden">
+    <div class="modal">
+      <button id="modalClose" class="modal-close">✕</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

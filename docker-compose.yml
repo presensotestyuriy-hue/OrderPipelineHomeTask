@@ -1,0 +1,65 @@
+x-app-image: &app-image
+  build: .
+  restart: unless-stopped
+
+x-py-healthcheck: &py-healthcheck
+  interval: 3s
+  timeout: 3s
+  retries: 20
+  start_period: 5s
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: order_app
+      POSTGRES_PASSWORD: order_app
+      POSTGRES_DB: order_pipeline
+    volumes:
+      - ./docker/initdb:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U order_app -d order_pipeline"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  downstream-simulator:
+    <<: *app-image
+    environment:
+      # per-request flakiness only - full outages are manual, via
+      # POST /admin/{restaurant,courier}/toggle (proxied through the
+      # dashboard's chaos toggle buttons), no background timer involved
+      RESTAURANT_FAILURE_RATE: "0.08"
+      RESTAURANT_MIN_LATENCY_MS: "80"
+      RESTAURANT_MAX_LATENCY_MS: "600"
+      COURIER_FAILURE_RATE: "0.08"
+      COURIER_MIN_LATENCY_MS: "100"
+      COURIER_MAX_LATENCY_MS: "900"
+    command: uvicorn orderpipeline.downstream_simulator.main:app --host 0.0.0.0 --port 8002
+    ports:
+      - "8002:8002"
+    healthcheck:
+      <<: *py-healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+
+  app:
+    <<: *app-image
+    environment:
+      DATABASE_URL: postgresql+asyncpg://order_app:order_app@postgres:5432/order_pipeline
+      RUN_MIGRATIONS: "1"
+      DOWNSTREAM_SIMULATOR_URL: http://downstream-simulator:8002
+      WORKER_CONCURRENCY: "20"
+      # starts paused - see orderpipeline/app/load_generator.py
+    command: uvicorn orderpipeline.app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      downstream-simulator:
+        condition: service_healthy
+    healthcheck:
+      <<: *py-healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]

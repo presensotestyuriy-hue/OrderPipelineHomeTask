@@ -1,0 +1,12 @@
+services:
+  tests:
+    container_name: order-pipeline-tests
+    build:
+      context: .
+      dockerfile: tests.Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://order_app:order_app@postgres:5432/order_pipeline_test
+      DEFAULT_RATE: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
